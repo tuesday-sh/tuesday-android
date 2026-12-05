@@ -2,6 +2,7 @@ package sh.tuesday.app.ui.wizard
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -66,6 +67,8 @@ import sh.tuesday.app.services.GoldenCorpusRecorder
 import sh.tuesday.app.services.TuesdayRepository
 import sh.tuesday.app.theme.TuesdayDimens
 import sh.tuesday.app.theme.TuesdayTheme
+import sh.tuesday.app.ui.components.AiPolicyDialog
+import sh.tuesday.app.ui.components.AiPolicyStore
 import sh.tuesday.app.ui.components.MonospaceBadge
 import sh.tuesday.app.ui.components.SegmentedTabRow
 import sh.tuesday.app.ui.components.SurfaceListContainer
@@ -124,6 +127,7 @@ fun AddDeviceScreen(
     var capturedBitmaps by remember { mutableStateOf(listOf<Bitmap>()) }
     var scannedBarcodesList by remember { mutableStateOf(listOf<String>()) }
     var isAnalyzing by remember { mutableStateOf(false) }
+    var showAiPolicyDialog by rememberSaveable { mutableStateOf(!AiPolicyStore.isAcknowledged(context)) }
 
     // Keep the screen awake while vision analysis is in flight so Android does not freeze the process and abort the socket
     DisposableEffect(isAnalyzing) {
@@ -975,6 +979,27 @@ fun AddDeviceScreen(
             }
         }
         }
+    }
+
+    if (showAiPolicyDialog) {
+        AiPolicyDialog(
+            palette = palette,
+            isStn = isStn,
+            requireExplicitOk = true,
+            onOpenPrivacyPolicy = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://tuesday.sh/privacy")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            },
+            onAcknowledge = {
+                AiPolicyStore.markAcknowledged(context)
+                showAiPolicyDialog = false
+            }
+        )
     }
 
     Scaffold(
