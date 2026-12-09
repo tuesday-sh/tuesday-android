@@ -386,8 +386,11 @@ fun AccountSettingsScreen(params: AccountSettingsParams) {
                 }
             )
 
+            var showAiPolicyDialog by remember { mutableStateOf(false) }
+
             LegalAndSupportCard(
                 palette = palette,
+                onOpenAiPolicy = { showAiPolicyDialog = true },
                 onOpenUrl = { url ->
                     runCatching {
                         context.startActivity(
@@ -398,6 +401,24 @@ fun AccountSettingsScreen(params: AccountSettingsParams) {
                     }
                 }
             )
+
+            if (showAiPolicyDialog) {
+                sh.tuesday.app.ui.components.AiPolicyDialog(
+                    palette = palette,
+                    isStn = isStn,
+                    requireExplicitOk = false,
+                    onOpenPrivacyPolicy = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }
+                    },
+                    onAcknowledge = { showAiPolicyDialog = false }
+                )
+            }
 
             // App Version & Build Footer
             Box(
@@ -1134,6 +1155,7 @@ private val DiscordBlurple = Color(0xFF5865F2)
 @Composable
 internal fun LegalAndSupportCard(
     palette: BrandPalette,
+    onOpenAiPolicy: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1143,8 +1165,16 @@ internal fun LegalAndSupportCard(
     ) {
         SettingsMenuRow(
             palette = palette,
+            title = "AI Use & Data Privacy",
+            subtitle = "Elastix.ai & Google Gemini • Photos never stored",
+            modifier = Modifier.uiAction("openAiPolicyModal"),
+            onClick = onOpenAiPolicy
+        )
+        SurfaceListDivider(palette)
+        SettingsMenuRow(
+            palette = palette,
             title = "Privacy Policy",
-            subtitle = "Zero-photo-retention & local-first storage",
+            subtitle = "No photo storage • local-first inventory",
             modifier = Modifier.uiAction("openPrivacyPolicy"),
             onClick = { onOpenUrl(PRIVACY_POLICY_URL) }
         )
