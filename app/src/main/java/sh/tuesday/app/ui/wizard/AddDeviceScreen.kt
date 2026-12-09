@@ -1,6 +1,7 @@
 package sh.tuesday.app.ui.wizard
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.graphics.Bitmap
@@ -86,6 +87,28 @@ enum class EnrollmentMode(val title: String) {
     MANUAL_AGENT("Manual")
 }
 
+private const val CAMERA_RECOVERY_PREFS = "tuesday_camera_capture_prefs"
+private const val KEY_PENDING_CAMERA_URI = "pending_camera_uri"
+
+/**
+ * Custom TakePicture contract that explicitly requests the rear-facing camera
+ * across Samsung One UI, Google Pixel Camera, and AOSP camera apps (#21).
+ */
+private class TakeRearPictureContract : ActivityResultContracts.TakePicture() {
+    override fun createIntent(context: Context, input: Uri): Intent {
+        return super.createIntent(context, input).apply {
+            // Legacy Camera1 extra: 0 = CAMERA_FACING_BACK
+            putExtra("android.intent.extras.CAMERA_FACING", 0)
+            // Camera2 / Pixel / Samsung One UI rear-lens hints
+            putExtra("android.intent.extras.LENS_FACING_BACK", 1)
+            putExtra("android.intent.extra.USE_FRONT_CAMERA", false)
+            putExtra("camerafacing", "rear")
+            putExtra("previous_mode", "rear")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddDeviceScreen(
@@ -125,6 +148,7 @@ fun AddDeviceScreen(
     // Wizard State
     var currentSessionId by remember { mutableStateOf(discoveryService.startNewSession()) }
     var capturedBitmaps by remember { mutableStateOf(listOf<Bitmap>()) }
+    var capturedPhotoUriStrings by rememberSaveable { mutableStateOf(listOf<String>()) }
     var scannedBarcodesList by remember { mutableStateOf(listOf<String>()) }
     var isAnalyzing by remember { mutableStateOf(false) }
     var showAiPolicyDialog by rememberSaveable { mutableStateOf(!AiPolicyStore.isAcknowledged(context)) }
@@ -172,7 +196,25 @@ fun AddDeviceScreen(
     var manualToken by rememberSaveable { mutableStateOf("") }
     var manualError by remember { mutableStateOf<String?>(null) }
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun savePendingCameraUri(uri: Uri?) {
+        val raw = uri?.toString()
+        pendingCameraUriString = raw
+        val prefs = context.getSharedPreferences(CAMERA_RECOVERY_PREFS, Context.MODE_PRIVATE)
+        if (raw != null) {
+            prefs.edit().putString(KEY_PENDING_CAMERA_URI, raw).apply()
+        } else {
+            prefs.edit().remove(KEY_PENDING_CAMERA_URI).apply()
+        }
+    }
+
+    fun consumePendingCameraUri(): Uri? {
+        val prefs = context.getSharedPreferences(CAMERA_RECOVERY_PREFS, Context.MODE_PRIVATE)
+        val raw = pendingCameraUriString ?: prefs.getString(KEY_PENDING_CAMERA_URI, null)
+        savePendingCameraUri(null)
+        return raw?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
 
     fun decodeUriToSoftwareBitmap(uri: Uri): Bitmap? {
         return try {
@@ -436,12 +478,28 @@ fun AddDeviceScreen(
         }
     }
 
+    // Re-hydrate captured photos from saved URIs if Activity recreation / rotation wiped in-memory Bitmaps (#22)
+    LaunchedEffect(capturedPhotoUriStrings) {
+        if (capturedBitmaps.isEmpty() && capturedPhotoUriStrings.isNotEmpty()) {
+            val restored = capturedPhotoUriStrings.mapNotNull { raw ->
+                runCatching { decodeUriToSoftwareBitmap(Uri.parse(raw)) }.getOrNull()
+            }
+            if (restored.isNotEmpty()) {
+                capturedBitmaps = restored
+            }
+        }
+    }
+
     // Upload File Picker (Photo Mode)
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             val bmp = decodeUriToSoftwareBitmap(uri)
             if (bmp != null) {
                 currentCaptureSource = "gallery"
+                val raw = uri.toString()
+                if (!capturedPhotoUriStrings.contains(raw)) {
+                    capturedPhotoUriStrings = capturedPhotoUriStrings + raw
+                }
                 if (!capturedBitmaps.contains(bmp)) {
                     capturedBitmaps = capturedBitmaps + bmp
                 }
@@ -459,13 +517,17 @@ fun AddDeviceScreen(
         }
     }
 
-    // Full-Resolution Camera Capture via FileProvider
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success: Boolean ->
-        val uri = pendingCameraUri
+    // Full-Resolution Rear Camera Capture via FileProvider (#21 & #22)
+    val cameraLauncher = rememberLauncherForActivityResult(TakeRearPictureContract()) { success: Boolean ->
+        val uri = consumePendingCameraUri()
         if (success && uri != null) {
             val bmp = decodeUriToSoftwareBitmap(uri)
             if (bmp != null) {
                 currentCaptureSource = "camera"
+                val raw = uri.toString()
+                if (!capturedPhotoUriStrings.contains(raw)) {
+                    capturedPhotoUriStrings = capturedPhotoUriStrings + raw
+                }
                 if (!capturedBitmaps.contains(bmp)) {
                     capturedBitmaps = capturedBitmaps + bmp
                 }
@@ -481,7 +543,7 @@ fun AddDeviceScreen(
                 "${context.packageName}.fileprovider",
                 photoFile
             )
-            pendingCameraUri = uri
+            savePendingCameraUri(uri)
             cameraLauncher.launch(uri)
         } catch (_: Exception) {}
     }
@@ -1227,6 +1289,7 @@ fun AddDeviceScreen(
                                         .clip(RoundedCornerShape(TuesdayDimens.RadiusBadge))
                                         .clickable {
                                             capturedBitmaps = emptyList()
+                                            capturedPhotoUriStrings = emptyList()
                                             scannedBarcodesList = emptyList()
                                         }
                                         .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -1261,7 +1324,11 @@ fun AddDeviceScreen(
                                                 .clip(CircleShape)
                                                 .background(Color.Black.copy(alpha = 0.78f))
                                                 .clickable {
+                                                    val idx = capturedBitmaps.indexOf(bmp)
                                                     capturedBitmaps = capturedBitmaps - bmp
+                                                    if (idx in capturedPhotoUriStrings.indices) {
+                                                        capturedPhotoUriStrings = capturedPhotoUriStrings.toMutableList().apply { removeAt(idx) }
+                                                    }
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -1421,7 +1488,11 @@ fun AddDeviceScreen(
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.80f))
                                     .clickable {
+                                        val idx = capturedBitmaps.indexOf(bmp)
                                         capturedBitmaps = capturedBitmaps - bmp
+                                        if (idx in capturedPhotoUriStrings.indices) {
+                                            capturedPhotoUriStrings = capturedPhotoUriStrings.toMutableList().apply { removeAt(idx) }
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1672,6 +1743,7 @@ fun AddDeviceScreen(
                                     onClick = {
                                         discoveryResult = null
                                         capturedBitmaps = emptyList()
+                                        capturedPhotoUriStrings = emptyList()
                                         scannedBarcodesList = emptyList()
                                         selectedClueItems = emptyList()
                                         launchCameraWithUri()
