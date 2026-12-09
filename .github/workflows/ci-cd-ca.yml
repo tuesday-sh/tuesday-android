@@ -176,6 +176,7 @@ jobs:
           releaseFiles: app/build/outputs/bundle/release/*.aab
           track: internal
           status: completed
+          whatsNewDirectory: store-metadata/whatsnew
 
       - name: Upload to Google Play Internal Track (Explicit JSON Secret Fallback)
         if: steps.play-auth-mode.outputs.use_explicit_json == 'true'
@@ -186,6 +187,7 @@ jobs:
           releaseFiles: app/build/outputs/bundle/release/*.aab
           track: internal
           status: completed
+          whatsNewDirectory: store-metadata/whatsnew
 
       - name: Shred Ephemeral Upload Keystore & Firebase Config
         if: always()

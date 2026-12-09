@@ -1,0 +1,5 @@
+What's new in Tuesday.sh v1.0.1:
+• Fixed an issue where Add Device opened the front camera on some Android phones (including Samsung Galaxy S24)
+• Fixed a first-time photo capture bug where photos could be dropped when returning from the camera app
+• Added a clear first-visit AI Use & Data Privacy notice on Add Device (also available anytime in Settings)
+• Improved per-network device isolation, screen rotation state, and barcode scanning
